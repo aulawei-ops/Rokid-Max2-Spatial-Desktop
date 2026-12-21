@@ -1,0 +1,30 @@
+# Local builds, runtime settings and diagnostics
+*.exe
+*.dll
+*.pdb
+*.zip
+*.lnk
+*.log
+*.user
+*.suo
+.vs/
+bin/
+obj/
+Source/Tests/.test-bin-*/
+/*Layout.txt
+/ViewOptions.txt
+/invert-yaw.txt
+/viewer-status.txt
+/room_360.jpg
+/background.jpg
+/background.png
+
+# Only the distributed panoramas belong in version control.
+/Backgrounds/*
+!/Backgrounds/Riverside/
+/Backgrounds/Riverside/*
+!/Backgrounds/Riverside/empty_desk.jpg
+!/Backgrounds/Riverside/living_space.jpg
+!/Backgrounds/active.txt
+Thumbs.db
+.DS_Store
