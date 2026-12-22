@@ -3,6 +3,7 @@
 *.dll
 *.pdb
 *.zip
+!/Source/ThirdParty/MttVDD-26.12.3-x64.zip
 *.lnk
 *.log
 *.user

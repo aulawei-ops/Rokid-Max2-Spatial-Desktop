@@ -9,7 +9,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 [assembly: AssemblyTitle("Rokid Max 2 多屏查看器 · 非官方 Vardian 移植版")]
-[assembly: AssemblyVersion("5.1.0.0")]
+[assembly: AssemblyVersion("5.2.0.0")]
 
 internal sealed class Max2Viewer : Form {
     const string Title="Max 2 多屏 · Vardian for Max 2";
@@ -54,6 +54,14 @@ internal sealed class Max2Viewer : Form {
     static void Alert(string text){ MessageBox.Show(text,Title,MessageBoxButtons.OK,MessageBoxIcon.Information); }
     [STAThread] static void Main(string[] args){
         Display.SetProcessDpiAwarenessContext(new IntPtr(-4));
+        if(args.Length==1 && (args[0]==DriverInstaller.Switch || args[0]==DriverInstaller.Refresh)){
+            Environment.ExitCode=DriverInstaller.RunHelper(args[0]==DriverInstaller.Refresh);
+            return;
+        }
+        if(args.Contains("--check")){
+            try{Alert(new FirstRun().Check());}catch(Exception e){Alert(e.Message);}
+            return;
+        }
         int request=args.Contains("--home")?33:args.Contains("--off")?8:args.Contains("--overview")?4:args.Contains("--spatial")?11:12;
         bool stop=request==8;
         bool own;
@@ -70,8 +78,9 @@ internal sealed class Max2Viewer : Form {
             try{
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
-                Display.Arrange(stop);
-                if(!stop)using(var view=new Max2Viewer(request,args.Contains("--diagnostics")))Application.Run(view);
+                if(stop){Display.Arrange(true);return;}
+                if(!FirstRun.Start())return;
+                using(var view=new Max2Viewer(request,args.Contains("--diagnostics")))Application.Run(view);
             }catch(Exception e){Alert(e.Message);}
         }
     }

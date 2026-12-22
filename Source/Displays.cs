@@ -52,110 +52,179 @@ internal class Display {
         var t=new byte[420];Put(t,0,2);Put(t,4,420);Buffer.BlockCopy(p,20,t,8,12);
         return DisplayConfigGetDeviceInfo(t)==0?System.Text.Encoding.Unicode.GetString(t,164,256).TrimEnd('\0'):"";
     }
-    static void EnableVirtual(){
-        byte[] modes;uint m;
-        var active=new List<byte[]>();var candidates=new List<byte[]>();
-        foreach(var p in ConnectedPaths(out modes,out m)){
-            if((Get(p,68)&1)!=0){active.Add(p);continue;}
-            var path=TargetName(p);
-            if(path.StartsWith(@"\\?\DISPLAY#MTT1337#",StringComparison.OrdinalIgnoreCase) ||
-               path.StartsWith(@"\\?\DISPLAY#LBT4754#",StringComparison.OrdinalIgnoreCase))candidates.Add(p);
-        }
-        foreach(var p in candidates){
-            if(active.Any(a=> (BitConverter.ToInt64(p,20)==BitConverter.ToInt64(a,20) && Get(p,28)==Get(a,28)) ||
-                (BitConverter.ToInt64(p,0)==BitConverter.ToInt64(a,0) && Get(p,8)==Get(a,8)))) continue;
-            Put(p,12,-1); Put(p,32,-1); Put(p,68,1);
-            active.Add(p);
-        }
-        if(active.Count!=4)throw new Exception("请接好 Max 2，并确认两块虚拟屏可用。");
-        byte[] config=active.SelectMany(a=>a).ToArray();
-        int rc=SetDisplayConfig((uint)active.Count,config,m,modes,0x460);
-        if(rc==0)rc=SetDisplayConfig((uint)active.Count,config,m,modes,0x6a0);
-        if(rc!=0)throw new Exception("Windows 无法恢复两块虚拟屏，错误码 "+rc);
+    static Size PreferredMode(byte[] panel){
+        // DISPLAYCONFIG_TARGET_PREFERRED_MODE, type 3, key = target LUID and ID.
+        var t=new byte[80];Put(t,0,3);Put(t,4,t.Length);Buffer.BlockCopy(panel,20,t,8,12);
+        if(DisplayConfigGetDeviceInfo(t)!=0 || Get(t,20)<=0 || Get(t,24)<=0)return Size.Empty;
+        return new Size(Get(t,20),Get(t,24));
     }
-    // GDI can report a single primary named after the glasses when Windows has cloned
-    // every output. Distinguish that case from a user who chose the glasses as primary.
-    internal sealed class CloneLayout {
+    // A path is a possible (adapter, source) -> (adapter, target) pair. QDC_ALL_PATHS
+    // can return several choices per target, including disconnected GDI adapters.
+    internal sealed class SetupInfo {
+        internal int Physical,Glasses,Virtual;
+        internal bool SafePrimary,Cloned,Unsupported;
+    }
+    internal static SetupInfo InspectSetup(){return Layout.Read().Review(All());}
+    static string Source(byte[] p){return BitConverter.ToString(p,0,12);}
+    static string Target(byte[] p){return BitConverter.ToString(p,20,12);}
+    static bool On(byte[] p){return (Get(p,68)&1)!=0;}
+    static bool Panel(int tech){return tech==Int32.MinValue || tech==6 || tech==11 || tech==13;}
+    internal sealed class Layout {
         internal readonly byte[] Active,Modes;
         internal readonly uint ModeCount;
         internal readonly string Devices;
-        internal readonly bool SharedSource;
-        internal readonly Size CloneSize;
-        const string Laptop=@"\\?\DISPLAY#LEN8A10#", Glasses=@"\\?\DISPLAY#LBT4754#", Vdd=@"\\?\DISPLAY#MTT1337#";
-        static string Target(byte[] path){return BitConverter.ToString(path,20,12);}
-        internal CloneLayout(List<byte[]> paths,byte[] modes,uint count,Func<byte[],string> name){
-            Modes=modes;ModeCount=count;
-            var active=paths.Where(p=>(Get(p,68)&1)!=0).ToList();
-            Active=active.SelectMany(p=>p).ToArray();
-            // Both source and target IDs are local to their adapter LUID.
-            SharedSource=active.Select(p=>BitConverter.ToString(p,0,12)).Distinct().Count()<active.Count;
-            if(paths.Any(p=>Get(p,60)==0))return;
-            var targets=paths.GroupBy(Target).ToDictionary(t=>t.Key,t=>name(t.First()).ToUpperInvariant());
-            if(targets.Count!=4 || targets.Values.Count(s=>s.StartsWith(Laptop,StringComparison.Ordinal))!=1
-               || targets.Values.Count(s=>s.StartsWith(Glasses,StringComparison.Ordinal))!=1
-               || targets.Values.Count(s=>s.StartsWith(Vdd,StringComparison.Ordinal))!=2)return;
-            Devices=String.Join("|",targets.OrderBy(t=>t.Key).Select(t=>t.Key+"="+t.Value));
-            if((active.Count!=2 && active.Count!=4) || active.Select(Target).Distinct().Count()!=active.Count
-               || !active.Any(p=>targets[Target(p)].StartsWith(Laptop,StringComparison.Ordinal) && Get(p,36)==Int32.MinValue)
-               || !active.Any(p=>targets[Target(p)].StartsWith(Glasses,StringComparison.Ordinal))
-               || active.Select(p=>BitConverter.ToString(p,0,16)).Distinct().Count()!=1)return;
-            int index=Get(Active,12);
+        internal readonly int ActiveCount;
+        readonly List<byte[]> paths;
+        readonly SetupInfo state=new SetupInfo();
+        readonly Size physicalSize,clonePreferred;
+        readonly string monitor;
+        readonly bool glassesAlias;
+        internal Layout(List<byte[]> paths,byte[] modes,uint count,Func<byte[],string> name,Func<byte[],Size> preferred=null){
+            this.paths=paths;Modes=modes;ModeCount=count;
+            var active=paths.Where(On).ToList();
+            Active=active.SelectMany(p=>p).ToArray();ActiveCount=active.Count;
+            state.Cloned=active.Select(Source).Distinct().Count()<active.Count;
+            state.Unsupported=paths.Any(p=>Get(p,60)==0) || active.Select(Target).Distinct().Count()!=active.Count;
+            var names=new SortedDictionary<string,string>();
+            string physical=null,glasses=null;
+            foreach(var group in paths.GroupBy(Target)){
+                var p=group.First();
+                string path=(name(p)??"").ToUpperInvariant();
+                names[group.Key]=path;
+                string[] parts=path.Split('#');
+                if(parts.Length<3 || parts[0]!=@"\\?\DISPLAY" || parts[1].Length!=7 || parts[2].Length==0 ||
+                   !parts[1].Take(3).All(c=>c>='A' && c<='Z') || !parts[1].Skip(3).All(Uri.IsHexDigit)){
+                    state.Unsupported=true;continue;
+                }
+                if(parts[1]=="LBT4754"){state.Glasses++;glasses=group.Key;}
+                else if(parts[1]=="MTT1337")state.Virtual++;
+                else{
+                    state.Physical++;physical=group.Key;
+                    monitor=@"MONITOR\"+parts[1]+@"\";
+                    // Don't treat an indirect display or a custom MTT EDID as a laptop.
+                    int tech=Get(p,36);
+                    if(parts[1].StartsWith("MTT",StringComparison.Ordinal) ||
+                       (!Panel(tech) && (tech<0 || tech>14)))state.Unsupported=true;
+                }
+            }
+            Devices=String.Join("|",names.Select(kv=>kv.Key+"="+kv.Value));
+            if(state.Physical!=1)return;
+            var main=active.FirstOrDefault(p=>Target(p)==physical);
+            if(main==null)return;
+            // In a clone Windows can expose only the glasses to GDI. Trust the
+            // underlying panel only when it is part of that same primary source.
+            var same=active.Where(p=>Source(p)==Source(main)).ToList();
+            if(same.Count>1 && (!Panel(Get(main,36)) || same.Any(p=>Get(p,12)!=Get(main,12))))return;
+            glassesAlias=same.Any(p=>Target(p)==glasses);
+            int index=Get(main,12);
             if(index<0 || index>=count || index>=modes.Length/64)return;
             int k=index*64;
-            if(Get(modes,k)!=1 || Get(modes,k+4)!=Get(Active,8) || BitConverter.ToInt64(modes,k+8)!=BitConverter.ToInt64(Active,0)
+            if(Get(modes,k)!=1 || Get(modes,k+4)!=Get(main,8) || BitConverter.ToInt64(modes,k+8)!=BitConverter.ToInt64(main,0)
                || Get(modes,k+28)!=0 || Get(modes,k+32)!=0)return;
-            CloneSize=new Size(Get(modes,k+16),Get(modes,k+20));
+            physicalSize=new Size(Get(modes,k+16),Get(modes,k+20));
+            // Windows EXTEND may restore the panel's native resolution after a
+            // lower-resolution clone. Never infer the native mode from size alone.
+            if(same.Count>1 && preferred!=null)clonePreferred=preferred(main);
         }
-        internal static CloneLayout Read(){
+        internal bool PreservesPrimary(Rectangle rect){
+            return rect.Location==Point.Empty && (rect.Size==physicalSize ||
+                (clonePreferred.Width>0 && clonePreferred.Height>0 && rect.Size==clonePreferred));
+        }
+        internal SetupInfo Review(List<Display> all){
+            var live=all.Where(d=>d.Live).ToList();
+            var primary=live.FirstOrDefault(d=>d.Primary);
+            bool safe=primary!=null && live.Count(d=>d.Primary)==1 && !primary.Virtual &&
+                physicalSize.Width>0 && physicalSize.Height>0 && primary.Rect==new Rectangle(Point.Empty,physicalSize) &&
+                (primary.Rokid ? glassesAlias : primary.ID.Contains(monitor));
+            bool unknown=state.Unsupported || live.Any(d=>d.Type=="Virtual Display Driver" && !d.Virtual) ||
+                live.Any(d=>!d.Primary && !d.Rokid && !d.Virtual) ||
+                live.Count(d=>d.Rokid)>state.Glasses || live.Count(d=>d.Virtual)>state.Virtual;
+            return new SetupInfo{Physical=state.Physical,Glasses=state.Glasses,Virtual=state.Virtual,
+                Cloned=state.Cloned,SafePrimary=safe && !unknown,Unsupported=unknown};
+        }
+        internal static Layout Read(){
             byte[] modes;uint count;
             var paths=ConnectedPaths(out modes,out count);
-            return new CloneLayout(paths,modes,count,TargetName);
+            return new Layout(paths,modes,count,TargetName,PreferredMode);
+        }
+        internal bool Unchanged(Layout next){
+            return Devices==next.Devices && !next.state.Unsupported && clonePreferred==next.clonePreferred && Active.SequenceEqual(next.Active)
+                && ModeCount==next.ModeCount && Modes.Take((int)ModeCount*64).SequenceEqual(next.Modes.Take((int)ModeCount*64));
+        }
+        // Keep every live source. A greedy choice can steal the only viable source
+        // of another disabled target. There are never more than four targets here.
+        internal byte[] WithInactive(){
+            var chosen=paths.Where(On).ToList();
+            var missing=paths.GroupBy(Target).Where(g=>!g.Any(On)).ToList();
+            if(state.Cloned || chosen.Count+missing.Count!=4 || !Allocate(chosen,missing,0))
+                throw new Exception("Windows 无法为四块屏幕分配独立输出，请按 Win + P 选择「扩展」后重试。");
+            return chosen.SelectMany(p=>p).ToArray();
+        }
+        static bool Allocate(List<byte[]> chosen,List<IGrouping<string,byte[]>> missing,int n){
+            if(n==missing.Count)return true;
+            foreach(var candidate in missing[n]){
+                if(chosen.Any(p=>Source(p)==Source(candidate)))continue;
+                var path=(byte[])candidate.Clone();
+                Put(path,12,-1);Put(path,32,-1);Put(path,68,1);
+                chosen.Add(path);
+                if(Allocate(chosen,missing,n+1))return true;
+                chosen.RemoveAt(chosen.Count-1);
+            }
+            return false;
         }
     }
-    internal static List<Display> RecoverClone(bool disable,List<Display> all,Func<CloneLayout> inspect,
+    const string Changed="显示器连接或布局发生变化，已停止自动扩展。";
+    static void RequireWorkspace(SetupInfo s){
+        if(s.Unsupported || !s.SafePrimary || s.Physical!=1)
+            throw new Exception("请保留一块实体主屏，断开其他外接屏，并确认虚拟屏使用默认 EDID。");
+        if(s.Glasses!=1)throw new Exception("请连接一副 Rokid Max 2，确认 Windows 能识别眼镜显示输出。");
+        if(s.Virtual!=2)throw new Exception("Windows 识别到 "+s.Virtual+" 块兼容虚拟屏，空间桌面需要 2 块。");
+    }
+    internal static List<Display> Extend(List<Display> all,Func<Layout> inspect,
             Func<uint,byte[],uint,byte[],uint,int> configure,Func<List<Display>> enumerate,Action<int> wait){
-        const string laptop=@"MONITOR\LEN8A10\";
-        if(disable || all.Count(d=>d.Live)!=1 || all.Count(d=>d.Virtual)!=2)return all;
-        var primary=all.FirstOrDefault(d=>d.Live && d.Primary && !d.Virtual);
-        if(primary==null || !(primary.Rokid || primary.ID.Contains(laptop)))return all;
-        var before=inspect();
-        if(!before.SharedSource)return all;
-        const string changed="显示器连接或布局发生变化，已停止自动扩展。";
-        if(before.Devices==null || primary.Rect.Width<=0 || primary.Rect.Height<=0 || before.CloneSize!=primary.Rect.Size)
-            throw new Exception(changed);
-        const uint extend=4, validate=0x40, apply=0x80, supplied=0x20;
-        int rc=configure(0,null,0,null,validate|extend);
-        if(rc==0){
-            // Recheck after validation. Never extend if a dock or another monitor appeared.
-            var next=inspect();
-            if(next.Devices!=before.Devices || next.CloneSize!=before.CloneSize || !next.Active.SequenceEqual(before.Active))
-                throw new Exception(changed);
-            rc=configure(0,null,0,null,apply|extend);
+        var original=inspect();var before=original;
+        var info=before.Review(all);
+        RequireWorkspace(info);
+        const uint extend=4,validate=0x40,apply=0x80,supplied=0x20,save=0x200,allow=0x400;
+        // Split a clone using Windows' saved topology, then attach any remaining
+        // inactive VDD or Max 2 targets. Do not change an already extended setup.
+        for(int pass=0;pass<2;pass++){
+            if(!info.Cloned && before.ActiveCount==4)break;
+            bool split=info.Cloned;
+            var config=split?null:before.WithInactive();
+            uint n=split?0u:4u,m=split?0u:before.ModeCount;
+            var modes=split?null:before.Modes;
+            uint flags=split?extend:supplied|allow;
+            int rc=configure(n,config,m,modes,validate|flags);
+            if(rc==0){
+                if(!before.Unchanged(inspect()))throw new Exception(Changed);
+                rc=configure(n,config,m,modes,apply|flags|(split?0:save));
+            }
+            if(rc!=0)throw new Exception("Windows 无法扩展显示，错误码 "+rc+"。请按 Win + P 选择「扩展」后重试。");
+            for(int i=0;i<16;i++){
+                wait(250);all=enumerate();
+                if(all.Any(d=>d.Live && d.Primary && !d.Rokid && !d.Virtual && before.PreservesPrimary(d.Rect)) &&
+                   all.Any(d=>d.Live && !d.Primary && d.Rokid) && (split || all.Count(d=>d.Virtual && d.Live)==2))break;
+            }
+            var after=inspect();
+            info=after.Review(all);
+            if(after.Devices!=original.Devices || info.Unsupported)throw new Exception(Changed);
+            if(!info.Cloned && info.SafePrimary && before.PreservesPrimary(all.Single(d=>d.Live && d.Primary).Rect)
+               && (split || after.ActiveCount==4) && all.Count(d=>d.Live)==after.ActiveCount){
+                before=after;continue;
+            }
+            // Never roll back over a hot-plug or a concurrent mode change.
+            rc=configure((uint)original.ActiveCount,original.Active,original.ModeCount,original.Modes,validate|supplied);
+            if(rc==0){
+                if(!after.Unchanged(inspect()))throw new Exception(Changed);
+                rc=configure((uint)original.ActiveCount,original.Active,original.ModeCount,original.Modes,apply|supplied|save);
+            }
+            if(rc!=0)throw new Exception("无法恢复原显示布局，请检查 Windows 显示设置，错误码 "+rc);
+            throw new Exception("扩展后主屏或分辨率不符合预期，已恢复原显示布局。");
         }
-        if(rc!=0)throw new Exception("Windows 无法从复制切换为扩展显示，错误码 "+rc);
-        bool ready=false;
-        for(int i=0;i<16;i++){
-            wait(250);all=enumerate();
-            ready=all.Any(d=>d.Live && d.Primary && d.ID.Contains(laptop) && !d.Rokid && d.Rect==primary.Rect)
-               && all.Any(d=>d.Live && !d.Primary && d.Rokid);
-            if(ready)break;
-        }
-        var after=inspect();
-        if(after.Devices!=before.Devices)throw new Exception(changed);
-        if(!after.SharedSource && ready)return all;
-        // EXTEND recalls a saved topology. If it changed the laptop mode, restore the
-        // captured paths and modes without allowing Windows to substitute another mode.
-        uint n=(uint)(before.Active.Length/72);
-        rc=configure(n,before.Active,before.ModeCount,before.Modes,validate|supplied);
-        if(rc==0){
-            var next=inspect();
-            if(next.Devices!=after.Devices || !next.Active.SequenceEqual(after.Active)
-               || next.ModeCount!=after.ModeCount || !next.Modes.Take((int)next.ModeCount*64).SequenceEqual(after.Modes.Take((int)after.ModeCount*64)))
-                throw new Exception(changed);
-            rc=configure(n,before.Active,before.ModeCount,before.Modes,apply|supplied|0x200);
-        }
-        if(rc!=0)throw new Exception("无法恢复原显示布局，请检查 Windows 显示设置，错误码 "+rc);
-        throw new Exception("扩展后主屏或分辨率不符合预期，已恢复原显示布局。");
+        if(all.Count(d=>d.Live)!=4 || all.Count(d=>d.Live && d.Virtual)!=2 || all.Count(d=>d.Live && d.Rokid)!=1)
+            throw new Exception("未检测到四个独立显示区域，请使用默认虚拟屏 EDID 并在 Windows 中选择「扩展」。");
+        return all;
     }
     public static List<Display> All(){
         var list=new List<Display>();
@@ -178,43 +247,29 @@ internal class Display {
         }
         return list;
     }
-    int Place(Rectangle r,uint flags) {
+    int Place(Rectangle r,uint flags,bool restore=false) {
         byte[] dm=DM();
         int fields=0x20;
         Put(dm,76,r.X);Put(dm,80,r.Y);
-        if(r.Size!=Rect.Size || !Live){
+        if(restore || r.Size!=Rect.Size || !Live){
             fields|=0x180000;
             Put(dm,172,r.Width); Put(dm,176,r.Height);
-            if(r.Width>0){fields|=0x400000;Put(dm,184,60);}
+            if(r.Width>0 && (!restore || Hz>1)){fields|=0x400000;Put(dm,184,restore?Hz:60);}
         }
         Put(dm,72,fields);
         return ChangeDisplaySettingsEx(Name,dm,IntPtr.Zero,flags,IntPtr.Zero);
     }
     public static void Arrange(bool disable) {
-        var all=RecoverClone(disable,All(),CloneLayout.Read,SetDisplayConfig,All,Thread.Sleep);
-        var main=all.SingleOrDefault(d=>d.Primary);
+        var all=All();
+        if(!disable)all=Extend(all,Layout.Read,SetDisplayConfig,All,Thread.Sleep);
+        var main=all.SingleOrDefault(d=>d.Live && d.Primary);
         var glasses=all.SingleOrDefault(d=>d.Rokid && d.Live);
-        var v=all.Where(d=>d.Virtual).OrderBy(d=>d.Name).ToList();
-        if(main==null || main.Rokid || main.Virtual || all.Any(x=>x.Live && !x.Primary && !x.Virtual && !x.Rokid))
+        var v=all.Where(d=>d.Virtual && d.Live).OrderBy(d=>d.Name).ToList();
+        if(main==null || main.Rokid || main.Virtual || v.Count>2 || all.Any(x=>x.Live && !x.Primary && !x.Virtual && !x.Rokid))
             throw new Exception("当前主屏或外接屏布局有变化，已保留原布局。");
-        if(!disable && v.Count!=2)throw new Exception("请确认已安装两块虚拟屏。");
-        if(!disable && (glasses==null || v.Any(x=>!x.Live))){
-            // Windows must allocate display paths before GDI can position an inactive IddCx output.
-            EnableVirtual();
-            for(int n=0;n<16;n++){
-                Thread.Sleep(300);
-                all=All();
-                if(all.Count(d=>d.Virtual && d.Live)==2)break;
-            }
-            main=all.SingleOrDefault(d=>d.Primary);
-            glasses=all.SingleOrDefault(d=>d.Rokid && d.Live);
-            v=all.Where(d=>d.Virtual && d.Live).OrderBy(d=>d.Name).ToList();
-            if(main==null || main.Virtual || main.Rokid || glasses==null || v.Count!=2 || all.Count(d=>d.Live)!=4)
-                throw new Exception("扩展后未检测到预期的四个显示区域，请检查 Windows 显示设置。");
-        }
         var plan=new Dictionary<Display,Rectangle>();
         if(disable){
-            foreach(var d in v.Where(d=>d.Live))plan[d]=Rectangle.Empty;
+            foreach(var d in v)plan[d]=Rectangle.Empty;
             if(glasses!=null)plan[glasses]=new Rectangle(main.Rect.Right,main.Rect.Top,glasses.Rect.Width,glasses.Rect.Height);
         }else{
             int y=main.Rect.Top+(main.Rect.Height-1080)/2;
@@ -229,6 +284,17 @@ internal class Display {
             int test=kv.Key.Place(kv.Value,2);
             if(test!=0)throw new Exception("显示模式测试失败 "+kv.Key.Name+" "+test);
         }
+        // Display names can be reassigned during an unplug. Check the exact GDI
+        // mapping after mode tests, before staging any changes in the registry.
+        var live=All().Where(d=>d.Live).ToList();
+        if(live.Count!=all.Count(d=>d.Live) || live.Any(d=>!all.Any(a=>a.Live && a.Name==d.Name &&
+            a.ID==d.ID && a.Type==d.Type && a.Primary==d.Primary && a.Rect==d.Rect && a.Hz==d.Hz)))
+            throw new Exception(Changed);
+        if(!disable){
+            var current=Layout.Read().Review(live);
+            RequireWorkspace(current);
+            if(current.Cloned)throw new Exception(Changed);
+        }
         try{
             foreach(var kv in changes){
                 int code=kv.Key.Place(kv.Value,0x10000001);
@@ -237,7 +303,7 @@ internal class Display {
             int apply=ChangeDisplaySettingsEx(null,null,IntPtr.Zero,0,IntPtr.Zero);
             if(apply!=0)throw new Exception("应用布局失败 "+apply);
         }catch{
-            foreach(var kv in changes)kv.Key.Place(kv.Key.Rect,0x10000001);
+            foreach(var kv in changes)kv.Key.Place(kv.Key.Rect,0x10000001,true);
             ChangeDisplaySettingsEx(null,null,IntPtr.Zero,0,IntPtr.Zero);
             throw;
         }

@@ -8,9 +8,11 @@
 - USB 读取、头转追踪与视口设计参考上游的 `Rokid.cpp` 和 `ViewportTracking.cpp`。`Source/Vardian.ico` 取自同一版本。原始许可证也保存在 `Source/LICENSE.txt`。
 - 上游致谢包括 [Monado](https://monado.freedesktop.org/)、Microsoft Windows samples 与 [Void Computing 的 Rokid 协议笔记](https://voidcomputing.hu/blog/good-bad-ugly/#the-rokid-air-mcu-protocol)。
 
-## 独立依赖
+## 随附驱动
 
-[Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 由其上游维护。请从[官方发布页](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3)获取驱动、安装程序与适用条款。本仓库和 Windows 发布包不分发驱动、驱动管理器或签名文件。
+[Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 由其上游维护。Copyright (c) 2024 Virtual Display，适用 [MIT 许可证](Source/ThirdParty/VirtualDisplayDriver.LICENSE.txt)。Max2Viewer 5.2 内置[上游 26.12.3](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3) 的 `VirtualDisplayDriver-x64.Driver.Only.zip` 及许可证。驱动原包 SHA-256 为 `9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066`。
+
+新安装仅将默认 XML 中的虚拟显示器数量从 1 设为 2，保留原始 INF、DLL 与签名目录文件。驱动的签名不涵盖 Max2Viewer.exe，查看器本身未签名。未捆绑 Virtual Driver Control。
 
 ## 场景与图片
 

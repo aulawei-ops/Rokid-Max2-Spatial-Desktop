@@ -14,7 +14,7 @@ if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) {
 }
 $root = Get-Item -LiteralPath $ScratchRoot
 if ($root -isnot [System.IO.DirectoryInfo]) { throw 'ScratchRoot must be a directory.' }
-$tests = @('SceneTests')
+$tests = @('SceneTests','SetupTests','VirtualDriverTests','LayoutTests')
 if ($Graphics) { $tests += 'MipCheck','PanoTest' }
 if ($ScaleOnly) { $tests = @('MipCheck') }
 
@@ -33,7 +33,8 @@ try {
         $exe = Join-Path $scratch.FullName "$test.exe"
         try {
             & $compiler /nologo /target:exe /platform:x64 /optimize+ /codepage:65001 `
-                /r:System.Drawing.dll /r:System.Windows.Forms.dll /resource:NightRoom.png,NightRoom `
+                /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /resource:NightRoom.png,NightRoom `
+                /resource:ThirdParty\MttVDD-26.12.3-x64.zip,DriverPackage /resource:ThirdParty\VirtualDisplayDriver.LICENSE.txt,DriverLicense `
                 "/main:$test" "/out:$exe" "Tests\$test.cs" $sources
             if ($LASTEXITCODE -ne 0) { throw "Compilation failed for $test" }
             & $exe

@@ -1,8 +1,8 @@
-# Rokid Max 2 空间桌面
+# Rokid Max 2 空间桌面 5.2
 
 **把笔记本和两块独立的 Windows 虚拟屏，摆进一间能转头环顾的江景房。** 在中屏写代码，左边放文档，右边开浏览器。每块屏都能单独最大化窗口。抬头能看到窗外的夜景，低头可以调出键位图。
 
-[下载 Windows x64 版](https://github.com/aulawei-ops/Rokid-Max2-Spatial-Desktop/releases/latest) · [完整操作指南](docs/guide.md) · [反馈与建议](https://github.com/aulawei-ops/Rokid-Max2-Spatial-Desktop/issues)
+**[下载 Windows x64 运行包 · 5.2.0](https://github.com/aulawei-ops/Rokid-Max2-Spatial-Desktop/archive/refs/heads/windows-x64-5.2.0.zip)** · [完整操作指南](docs/guide.md) · [从源码构建](#从源码构建) · [反馈与建议](https://github.com/aulawei-ops/Rokid-Max2-Spatial-Desktop/issues)
 
 ![江畔书桌。三屏横排，靠近右下角展开缩放和移动按钮，右侧有可互动的冰可乐。](docs/desk.png)
 
@@ -10,11 +10,11 @@
 
 ## 第一次使用
 
-1. **确认设备。** 推荐 Windows 11 x64、.NET Framework 4.8 和支持硬件 OpenGL 的显卡。连接 Rokid Max 2，确认眼镜有画面且 USB 数据通道可用。将电脑实体屏设为主屏，先断开其他实体外屏。
-2. **准备两块虚拟屏。** 从 [Virtual Display Driver 上游发布页](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3)安装 x64 版，使用其管理工具把虚拟显示器数量设为 **2**，启用默认 EDID 和 1920 × 1080、60 Hz。驱动单独安装，已有符合条件的驱动可以跳过。
-3. **使用扩展模式。** 在 Windows 显示设置中确认主屏、两块虚拟屏和眼镜共四个显示区域。眼镜用于显示合成画面。程序启动时会调整两块虚拟屏和眼镜的排列，建议先保存工作。
-4. **解压并启动。** 下载发布页中的 `Max2Viewer-5.1.0-win-x64.zip`，完整解压到可写目录，保留 `Backgrounds` 文件夹。双击 `Max2Viewer.exe`，正视前方按 **Ctrl + Alt + S** 回正，按 **Esc** 收起控制台。
-5. **把应用分到三屏。** 选中窗口，按 **Win + Shift + ← / →** 移到相邻屏，再按 **Win + ↑** 最大化。拔线前，在控制台点「停用虚拟屏并退出」。
+1. **接好眼镜。** 推荐 Windows 11 x64、.NET Framework 4.8 和支持硬件 OpenGL 的显卡。使用能传输视频和 USB 数据的线，保留一块电脑实体主屏，暂时断开其他外接屏。先保存工作，配置期间屏幕可能短暂闪烁。
+2. **双击启动。** 将上方的 Windows x64 运行包完整解压到可写目录，双击 `Max2Viewer.exe`。首次缺少驱动时，核对并允许 Windows 的管理员及驱动安装提示。驱动已随程序提供，可以离线配置，无需另装控制面板。
+3. **开始使用。** 看到三屏后，正视前方按 **Ctrl + Alt + S** 回正，按 **Esc** 收起控制台。选中窗口，按 **Win + Shift + ← / →** 移到相邻屏，再按 **Win + ↑** 最大化。拔线前，在控制台点「停用虚拟屏并退出」。
+
+系统里一共会显示 **四块屏**。电脑主屏和左右两块虚拟屏是工作区，Max 2 专门显示合成画面。若连接有变化，按程序提示调整后点「重试」。从 5.1 升级时先关闭旧版，可在原目录只替换查看器程序并保留布局、背景和已装驱动。
 
 > **找不到鼠标？** 松开鼠标按键，按 **Ctrl + Alt + Q** 回到主屏中央。程序已经退出时，可在解压目录打开 PowerShell，运行 `.\Max2Viewer.exe --home`。
 
@@ -43,7 +43,7 @@
 - 本项目是非官方的 C# / WinForms / OpenGL 实现。实测组合为 Rokid Max 2、Windows x64、Intel Arc 140V 和 Virtual Display Driver 26.12.3.103。其他固件、显卡和显示器拓扑尚需验证。
 - 头部追踪支持左右、俯仰和侧倾。房间使用两个固定视点的 4096 × 2048 单目全景，不能在房间里自由走动。距离改变屏幕的投影大小，眼镜的光学焦距保持不变。
 - 采集单位是整个显示器。受保护的内容可能显示黑屏。整个桌面会出现在镜片里，演示前请先收起私密窗口。
-- 画面在本机处理。默认关闭诊断日志。导入的图片和保存的布局留在程序目录内。查看器不会安装驱动，也无需运行 Blender。
+- 画面在本机处理。默认关闭诊断日志。导入的图片和保存的布局留在程序目录内。驱动仅在本机缺失且 Windows 允许时安装。现有 0 或 1 屏的兼容驱动会改为 2 屏，必要时单独刷新虚拟显示设备。不会主动缩减超过两屏的配置。详见[首次配置和排查](docs/guide.md#自动配置)。
 
 ## 从源码构建
 
@@ -55,13 +55,13 @@
 .\Source\Test.ps1 -Graphics
 ```
 
-程序生成在根目录的 `Max2Viewer.exe`。基础测试使用模拟屏幕和输入。加上 `-Graphics` 会再验证缩放后的纹理刷新以及全景接缝、方向，需硬件 OpenGL。测试不会连接眼镜或更改显示设置。
+程序生成在根目录的 `Max2Viewer.exe`。构建会校验并嵌入 `Source/ThirdParty` 内的 x64 驱动原包与许可证。基础测试覆盖设备检测、自动配置、布局保护、模拟屏幕和输入。加上 `-Graphics` 会再验证缩放后的纹理刷新以及全景接缝、方向，需硬件 OpenGL。测试不会连接眼镜或更改显示设置。
 
 欢迎提交 Issue 或 Pull Request。请附 Windows 版本、显卡、眼镜型号、驱动版本、复现步骤和预期效果。发日志前请去掉个人路径，发截图前请遮挡私密内容。
 
 ## English quick start
 
-An unofficial three-monitor workspace for Rokid Max 2 on Windows x64. Install the [virtual display driver](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/tag/26.12.3) separately and configure two virtual displays. Extend all four outputs and leave the physical monitor as primary. Extract the Windows release, run `Max2Viewer.exe` and face forward. **Ctrl + Alt + S** recenters the view. **Ctrl + Alt + M** toggles scene interaction. **Ctrl + Alt + Q** returns the pointer to your primary display. The UI is in Chinese.
+An unofficial three-monitor workspace for Rokid Max 2 on Windows x64. Connect the glasses, keep one physical monitor as primary, extract the Windows package and run `Max2Viewer.exe`. Allow Windows to install the bundled virtual display driver if needed. The viewer prepares two virtual displays and arranges the desktop. **Ctrl + Alt + S** recenters the view. **Ctrl + Alt + M** toggles scene interaction. **Ctrl + Alt + Q** returns the pointer to your primary display. The UI is in Chinese.
 
 ## 来源与贡献
 
