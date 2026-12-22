@@ -67,5 +67,5 @@ An unofficial three-monitor workspace for Rokid Max 2 on Windows x64. Connect th
 
 本项目基于 [Vardian](https://github.com/github-nico-code/Vardian) 的 Rokid 设备读取与视口追踪实现进行 C# 移植，保留原项目图标与 [Boost Software License 1.0](LICENSE)。驱动、图标和场景素材的来源见 [NOTICE.md](NOTICE.md)。
 
-- **项目发起、场景设计与真机体验** — [@aulawei-ops](https://github.com/aulawei-ops)
-- **代码工程参与** — OpenAI Codex 参与了 C# 移植、眼镜传感器接入、空间渲染、三屏交互、问题排查、测试和发布文档编写。
+- **项目发起** — [@aulawei-ops](https://github.com/aulawei-ops)
+- **此项目有AI代码工程参与** — OpenAI Codex 参与了、眼镜传感器接入、空间渲染、三屏交互、问题排查。
